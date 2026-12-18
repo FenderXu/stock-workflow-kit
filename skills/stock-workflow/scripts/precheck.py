@@ -183,9 +183,20 @@ def run(code: str) -> dict:
         ("收盘在 MA60 下方（不接飞刀）", last <= ma60, f"{last:.2f} vs {ma60:.2f}"),
     ]
 
+    # ---------- 可选附加：温斯坦阶段定位（仅作客观锚点，不改动三条硬指标与退出码）----------
+    stage_info = None
+    try:
+        import os as _os
+        sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+        import market_stage as _ms
+        stage_info = _ms.run_single_stock(tc)
+    except Exception:
+        stage_info = None
+
     return {
         "code": tc, "name": name, "bar_date": bar_date,
         "report": f"{cur['fiscal_year']}{cur['fiscal_period']}（年内累计）",
+        "stage": stage_info,
         "profit": {"revenue": cur["operating_income"], "revenue_yoy": rev_yoy, "core_op": core_now,
                    "core_op_prev": core_prev, "core_yoy": core_yoy, "op_profit": op_now,
                    "noncore": noncore_now, "noncore_share": noncore_share,
@@ -201,9 +212,17 @@ def run(code: str) -> dict:
 
 def to_md(d: dict) -> str:
     p = d["profit"]
+    st_line = []
+    st = d.get("stage")
+    if st and st.get("stock_stage"):
+        ss = st["stock_stage"]
+        ind = st.get("industry") or {}
+        ind_st = ind.get("stage") or {}
+        ind_part = f"；所属行业 {ind.get('name', '—')}：{ind_st.get('stage_label', '—')}（{ind_st.get('sub_stage', '—')}）" if ind_st else ""
+        st_line = [f"温斯坦阶段：**{ss['stage_label']}（{ss['sub_stage']}）**，60日相对沪深300 {ss['rs60_pct']:+.1f}%{ind_part}（仅作阶段参考，不参与硬指标判定）。"]
     out = [f"## {d['name']}（{d['code']}）买前体检",
            f"> {d['scope']}。",
-           f"行情截至 {d['bar_date']}；财报 {d['report']}。数据由同花顺金融数据 API 提供。", "",
+           f"行情截至 {d['bar_date']}；财报 {d['report']}。数据由同花顺金融数据 API 提供。", *st_line, "",
            "### 一、利润从哪来",
            "| 项目 | 数值 |", "| --- | --- |",
            f"| 营业总收入 | {yi(p['revenue'])}（同比 {pct(p['revenue_yoy'], 0)}） |",

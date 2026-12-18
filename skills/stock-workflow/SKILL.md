@@ -17,7 +17,10 @@ description: >-
 | 角色 | 后端 / CLI | 参考文档或入口 | 适用场景与注意 |
 | :--- | :--- | :--- | :--- |
 | **A 股主数据源 + 全市场库（强烈推荐）** | `hithink-finance`（同花顺官方 CLI + 本地 DuckDB） | 全局安装 `@hithink-tech/hithink-finance-cli` 后通过 `hithink-finance --help` / `schema` 查看 | **A 股首选**：查名、盘中快照、前复权日 K、估值、财务指标（须传 `--report`）、龙虎榜、涨跌停/连板、热榜、异动解读；`data init` 初始化本地 10 年全市场 DuckDB（视图 `v_daily_qfq`）可秒扫全 A 股。**注意**：`volume` 单位为**股**（换算“手”除以 100）；引用须署名「数据由同花顺金融数据 API 提供」 |
-| **买前体检（必跑，已内置）** | `scripts/precheck.py` | `references/discipline.md`（A+B / 269 / 三条硬指标成文版） | A 股个股：利润来源拆解（主业 vs 非主业）、三条硬指标、269 不买信号。`python3 ~/.agents/skills/stock-workflow/scripts/precheck.py <6位代码>`，退出码 `0`=硬指标通过且今日无不买信号 / `1`=硬指标未通过 / `2`=取数失败或不适用（ETF、次新、三表报告期对不上）/ `3`=硬指标通过但今日命中 269 不买信号；只管 B 仓买入，A 仓底仓与 ETF 未通过不是卖出依据 |
+| **买前体检（必跑，已内置）** | `scripts/precheck.py` | `references/discipline.md`（A+B / 269 / 三条硬指标成文版） | A 股个股：利润来源拆解（主业 vs 非主业）、三条硬指标、269 不买信号，并附温斯坦阶段参考。`python3 ~/.agents/skills/stock-workflow/scripts/precheck.py <6位代码>`，退出码 `0`=硬指标通过且今日无不买信号 / `1`=硬指标未通过 / `2`=取数失败或不适用（ETF、次新、三表报告期对不上）/ `3`=硬指标通过但今日命中 269 不买信号；只管 B 仓买入，A 仓底仓与 ETF 未通过不是卖出依据 |
+| **温斯坦四阶段扫描（已内置）** | `scripts/market_stage.py` | 纯标准库 + 同花顺 CLI / 本地 DuckDB | 约 5 秒扫完四大宽基指数 + 全 A 股宽度 + 同花顺 90 个二级行业（筑底 S1 / 上升 S2 / 滞涨 S3 / 下跌 S4），支持 `--stock <代码>` 与 `--as-of YYYY-MM-DD` 历史回放；仅作周期锚点，不单独当买卖信号 |
+| **持仓跨期体检跟踪（已内置）** | `scripts/track_position.py` | 纯标准库 + 同花顺 CLI | 按固定 9 维度记录持仓快照（存于 `~/.agents/stock-workflow-data/tracking/`），自动输出较上期 `↑/↓/→` 变化与绿/黄/红/灰状态，核查基本面卖出红线；支持 `check` / `replay --dates ...` / `history` / `list` |
+| **报告防编数校验（已内置）** | `scripts/verify_report.py` | 纯标准库 | 对照本轮 `precheck.py --json` 等工具输出核验报告中的事实数字溯源、拦截已被回测否定的旧止损建议与提示注入 |
 | **A 股能力补全 + 零鉴权备胎（已内置）** | `a-stock-data`（16 层 / 37 源） | `~/.agents/skills/a-stock-data/REFERENCE.md` | 补齐同花顺公开 API 端内锁定的能力：**筹码分布、融资融券、大宗、可转债、ETF 期权、统计局宏观（CPI/PPI/GDP/M2/Shibor）、逐笔与多源免 Key 备胎**。**注意**：文件约 546KB，**严禁整篇读取**，只按目录/关键词定向检索目标小节 |
 | **产业链瓶颈深度投研（已内置）** | `serenity-skill` | `~/.agents/skills/serenity-skill/REFERENCE.md` | **中长线买前研究**：行业/主题扫描、供应链瓶颈定位、公司逻辑证伪与同行对比（Serenity 找逻辑，`stock-workflow` 控买点与仓位） |
 | **盘中分时量能与持仓（已内置）** | `a-stock-analysis`（新浪分时） | `~/.agents/skills/a-stock-analysis/REFERENCE.md` | **做 T / 盘中 1 分钟量能分布**（早尾盘放量占比、TOP10 放量分钟、本地持仓盈亏）：`uv run ~/.agents/skills/a-stock-analysis/scripts/analyze.py <6位代码> --minute` |
@@ -36,6 +39,8 @@ description: >-
 4. **新的个股分析 / 再分析 / 重跑**（带股票名或代码要求“看下 / 分析 / 按股票工作流跑 / 再分析 / 重跑”）：视为独立新任务，忽略旧轮摘要或历史报错，禁止说“你之前问过 / 结论不变”，必须真跑实时/最新数据并按固定三模块完整输出。
 5. **相似走势选股**（“相似走势选股 / 找走势相近的股票 / 按某段走势筛股票”）：进入第七节全市场 DuckDB 相似走势子流程。
 6. **深度研究 / 行业扫描 / 公司逻辑挑战**（“产业链瓶颈 / 行业扫描 / 能不能拿中长线 / 多空对比”）：进入第八节研究补充框架，并按需读取 `~/.agents/skills/serenity-skill/REFERENCE.md`。
+7. **大盘与行业四阶段全景**（“大盘阶段 / 板块阶段 / 温斯坦阶段 / 市场处于什么周期”）：运行 `python3 ~/.agents/skills/stock-workflow/scripts/market_stage.py`（单票加 `--stock <代码>`），进入第十节。
+8. **持仓跨期体检跟踪**（“持仓体检 / 跟踪持仓 / 看看相比上期变没变坏”）：运行 `python3 ~/.agents/skills/stock-workflow/scripts/track_position.py check <代码>`（历史回放用 `replay --dates ...`），进入第十节。
 
 ---
 
@@ -75,7 +80,7 @@ description: >-
 ### 通用硬规则
 - 禁止把原始 JSON 或大段终端报错堆栈灌进最终正文；失败只写「本轮未成功获取」与简短真实原因。
 - 禁止优先用 `web_fetch` 硬抓东方财富/新浪/同花顺网页正文充当主数据路径。
-- 拿不到的数据直说「没拿到」，推断与事实分开写，绝不捏造财务、资金、公告或主力数据。
+- **防编数硬规则**：所有财务、估值、行情数字必须直接来自本轮工具输出；未取到或无新数据的维度一律写「本期无增量」，严禁凭记忆或常识补数、不得把上季财报混充本期。重要个股报告可用 `scripts/verify_report.py --evidence <证据json> --report <报告md>` 复核数字溯源与纪律红线。
 
 ---
 
@@ -185,3 +190,27 @@ description: >-
 
 - **二次审查口令**（如用户点名用另一模型做二次审查）：先完整跑完本工作流数据与三模块，再由强推理模型专门承担 bear case、thesis breaker、逻辑挑错与交易建议收口；不得跳过前置采集直接裸分析。
 - **重复要求规则**：用户连续重复同一请求时，默认理解为强调“严格按最新规则重跑”，不得反问、抱怨或用“结论不变”敷衍；休市日注明「本次复核基于最近一个交易日收盘数据」。
+
+---
+
+## 十、温斯坦四阶段扫描与持仓跨期跟踪子流程
+
+1. **大盘 / 90 行业温斯坦四阶段扫描**：
+   ```bash
+   python3 ~/.agents/skills/stock-workflow/scripts/market_stage.py              # 大盘 4 指数 + 全 A 宽度 + 90 行业
+   python3 ~/.agents/skills/stock-workflow/scripts/market_stage.py --stock 600519  # 单票 + 所属行业 + 沪深300
+   ```
+   - 阶段结果只作为第 2 项「当前阶段」和大盘周期底色的客观锚点，**不单独作为买卖依据**，也不替代 `references/discipline.md` 和个人账户执行清单。
+   - **A 仓底仓和 ETF 不看阶段**：不得因为指数、行业或个股处于 Stage 4 就建议暂停、推迟、提前分批买入，或卖出底仓；也不得据此建议把一种 ETF 换成另一种。
+   - 「三条硬指标 + 只选 Stage 2」属于事后发现的待验证假设，**不得写进操作建议或当成买入条件**。
+2. **持仓跨期体检跟踪**（快照存 `~/.agents/stock-workflow-data/tracking/`，不污染 skill 目录）：
+   ```bash
+   python3 ~/.agents/skills/stock-workflow/scripts/track_position.py check <6位代码>
+   python3 ~/.agents/skills/stock-workflow/scripts/track_position.py history <6位代码>
+   python3 ~/.agents/skills/stock-workflow/scripts/track_position.py list
+   ```
+   - 专门用于定期复查已有持仓是否触发「基本面变坏」红线（主业营业利润转负、经营现金流转负、单季亏损、毛利率大幅下滑），输出客观 `↑/↓/→` 变化，不提供短线异动催单。
+3. **报告防编数与纪律红线校验**：
+   ```bash
+   python3 ~/.agents/skills/stock-workflow/scripts/verify_report.py --evidence <证据json> --report <报告md> --check-structure
+   ```
