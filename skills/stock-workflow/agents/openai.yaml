@@ -1,0 +1,8 @@
+interface:
+  display_name: "股票工作流"
+  short_description: "按本机股票规则采集数据并输出交易分析"
+  brand_color: "#2563EB"
+  default_prompt: "Use $stock-workflow to analyze a stock with the full A+B and AlphaEar workflow."
+
+policy:
+  allow_implicit_invocation: true

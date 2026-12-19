@@ -7,16 +7,19 @@
     python3 precheck.py 002412 --json   # 机器可读
 退出码：0 = 硬指标全部通过且今日没有命中 269 不买信号；1 = 硬指标未通过；
         2 = 取数失败或不适用；3 = 硬指标通过但今日命中 269 不买信号（当天不买）。
-只管 B 仓个股买入；A 仓底仓/ETF 只按账户执行清单操作，未通过不是卖出依据。
+只管 B 仓个股买入；A 仓底仓/ETF 按使用者自己写好的持仓计划操作，未通过不是卖出依据。
 规则口径见 ../references/discipline.md，改阈值时两处一起改。
 """
 from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import hf, limit_pct as _limit_pct, thscode  # noqa: E402
 
 # ---- 阈值（与 references/discipline.md 保持一致）----
 NONCORE_MAX = 0.50          # 营业利润中非主业部分占比上限
@@ -28,39 +31,6 @@ AMOUNT_MIN = 1e8            # 近 20 日日均成交额（元）
 CHG_MAX = 5.0               # 当日涨幅 %
 MA20_GAP_MAX = 10.0         # 收盘高于 MA20 的幅度 %
 RET5_MAX = 15.0             # 近 5 日累计涨幅 %
-
-
-def thscode(code: str) -> str:
-    code = code.strip().upper()
-    if "." in code:
-        return code
-    if code.startswith("92"):          # 北交所新代码段 920xxx
-        return f"{code}.BJ"
-    if code.startswith("900"):
-        raise ValueError("B 股不适用")
-    if code[0] in "695":
-        return f"{code}.SH"
-    if code[0] in "031":
-        return f"{code}.SZ"
-    if code[0] in "48":
-        return f"{code}.BJ"
-    raise ValueError(f"无法识别的代码：{code}")
-
-
-def hf(*args: str) -> dict:
-    """调 hithink-finance，失败重试一次（同花顺偶发 429）。"""
-    for attempt in range(2):
-        p = subprocess.run(["hithink-finance", *args, "--format", "json"],
-                           capture_output=True, text=True, timeout=90)
-        try:
-            d = json.loads(p.stdout)
-        except json.JSONDecodeError:
-            d = {"ok": False, "error": {"message": (p.stderr or p.stdout)[:200]}}
-        if d.get("ok"):
-            return d["data"]
-        if attempt == 0:
-            time.sleep(2)
-    raise RuntimeError(f"hithink-finance {' '.join(args)} 失败：{d.get('error', {}).get('message')}")
 
 
 def yi(x: float | None) -> str:
@@ -80,7 +50,7 @@ def yoy(now: float, prev: float | None) -> float | None:
 def run(code: str) -> dict:
     tc = thscode(code)
     if tc[:1] == "5" or tc[:2] in ("15", "16", "18"):
-        raise ValueError("这是基金/ETF 代码：本体检只适用于个股，ETF 按账户执行清单的规则处理")
+        raise ValueError("这是基金/ETF 代码：本体检只适用于个股，ETF 按使用者自己的持仓计划处理")
     now_ms = int(time.time() * 1000)
 
     val = hf("valuation", "snapshot", "--thscodes", tc)["item"][0]
@@ -174,7 +144,7 @@ def run(code: str) -> dict:
     if debt is not None and debt > 80:
         manual.append("资产负债率超 80%：若为银行/保险/券商等金融股，本体检口径不适用，金融股不进 B 仓")
 
-    limit_pct = 19.5 if tc[:2] in ("30", "68") else (29.5 if tc.endswith(".BJ") else 9.5)
+    limit_pct = _limit_pct(tc, time.strftime("%Y-%m-%d"), is_st) - 0.5   # 留 0.5 个点容差
     signals = [
         (f"当日涨幅 > {CHG_MAX:.0f}%", chg > CHG_MAX, pct(chg)),
         (f"收盘高于 MA20 超过 {MA20_GAP_MAX:.0f}%", gap20 > MA20_GAP_MAX, pct(gap20)),
@@ -206,7 +176,7 @@ def run(code: str) -> dict:
         "no_buy_signals": [{"rule": r, "hit": bool(h), "value": v} for r, h, v in signals],
         "hard_pass": all(ok for _, _, ok, _ in checks),
         "can_buy_today": all(ok for _, _, ok, _ in checks) and not any(h for _, h, _ in signals),
-        "scope": "只管 B 仓个股买入；A 仓底仓/ETF 只按账户执行清单操作，未通过不是卖出依据",
+        "scope": "只管 B 仓个股买入；A 仓底仓/ETF 按使用者自己写好的持仓计划操作，未通过不是卖出依据",
     }
 
 
@@ -241,7 +211,7 @@ def to_md(d: dict) -> str:
     elif not d["can_buy_today"]:
         verdict = "**结论：硬指标通过，但 ⛔ 今日命中 269 不买信号，当天不买**。"
     else:
-        verdict = "**结论：硬指标通过，今日没有命中不买信号**；仍需完成上面的人工核对，并遵守账户的 B 仓限制。"
+        verdict = "**结论：硬指标通过，今日没有命中不买信号**；仍需完成上面的人工核对，并遵守你自己的 B 仓限制（有个人外挂时见文末提醒）。"
     out += ["", verdict]
     return "\n".join(out)
 

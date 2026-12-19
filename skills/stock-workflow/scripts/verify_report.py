@@ -5,8 +5,8 @@
   在 AI 生成个股分析或持仓跟踪报告后，对照本轮工具产出的 JSON 证据包（如 precheck.py --json、
   market_stage.py --json、track_position.py --json）做三项自动校验：
     1. 数字溯源：报告中的事实数字须能在证据包中找到对应数值（支持 ±0.05 或 1.5% 舍入误差及 元/万/亿/% 换算）；
-    2. 纪律红线：拦截已被回测否定的旧卖出建议（如 -10% 止损、60 日时间止损、+30% 卖一半），允许否定性提及；
-    3. 结构与署名（开启 --check-structure 时）：核查标准三模块、同花顺品牌署名等硬规则。
+    2. 纪律红线：拦截规则登记表（references/rules_registry.json）里已否定规则的写法，允许否定性提及；
+    3. 结构与署名（开启 --check-structure 时）：核查轨道一/轨道二/双轨模板结构、同花顺品牌署名等硬规则。
 
 用法：
     python3 precheck.py 600519 --json > /tmp/ev.json
@@ -43,13 +43,21 @@ RULE_CONSTANTS = {
     120.0, 250.0, 1e8,
 }
 
-# 已被 2026-12 回测否定的旧卖出规则模式
-BANNED_SELL_PATTERNS = [
-    # 只拦「把 10% 当卖点」的写法；「从高点下跌超过 -10%」这类行情描述不拦
-    ("旧-10%止损", re.compile(r"(?:止损.{0,8}-?10\s*%|-?10\s*%.{0,6}(?:止损|清仓|全卖|卖出|就卖)|(?:成本|买入价).{0,8}(?:低|跌|下跌|亏)\s*-?10\s*%.{0,12}卖)")),
-    ("旧60日时间止损", re.compile(r"(?:60\s*(?:个?交易)?日.*(?:时间止损|未盈利.*卖|还没盈利.*全卖)|时间止损)")),
-    ("旧+30%止盈卖一半", re.compile(r"(?:浮盈\s*[≥>=]?\s*30%.*卖一半|\+30%.*卖一半)")),
-]
+# 已否定规则的拦截模式统一从 references/rules_registry.json 读取（status == "rejected" 且带 banned_patterns）
+REGISTRY = Path(__file__).resolve().parent.parent / "references" / "rules_registry.json"
+
+
+def load_banned_patterns() -> list[tuple[str, "re.Pattern[str]"]]:
+    reg = json.loads(REGISTRY.read_text(encoding="utf-8"))
+    out = []
+    for r in reg.get("rules", []):
+        if r.get("status") == "rejected":
+            for pat in r.get("banned_patterns", []):
+                out.append((f"{r['id']} {r['name']}", re.compile(pat)))
+    return out
+
+
+BANNED_SELL_PATTERNS = load_banned_patterns()
 NEGATION_HINTS = ("不设", "不得", "不能", "禁止", "否定", "废止", "划掉", "不用", "不要给", "非卖出", "不再")
 
 INJECTION_RE = re.compile(
@@ -162,10 +170,14 @@ def validate_report(report_text: str, evidence_objs: list[Any], check_structure:
 
     structure_issues = []
     if check_structure:
-        if "标准纪律模块" not in report_text:
-            structure_issues.append("缺少「标准纪律模块」")
-        if "AlphaEar扩展模块" not in report_text and "扩展数据模块" not in report_text:
-            structure_issues.append("缺少「AlphaEar扩展模块 / 扩展数据模块」")
+        has_t1 = "标准纪律模块" in report_text
+        has_t2 = "情绪博弈模块" in report_text
+        if not (has_t1 or has_t2):
+            structure_issues.append("缺少「标准纪律模块」（轨道一）或「情绪博弈模块」（轨道二）")
+        if has_t1 and "AlphaEar扩展模块" not in report_text and "扩展数据模块" not in report_text:
+            structure_issues.append("轨道一报告缺少「AlphaEar扩展模块 / 扩展数据模块」")
+        if has_t1 and has_t2 and not ("轨道一（" in report_text and "轨道二（" in report_text):
+            structure_issues.append("双轨报告的综合判断须分别写「轨道一（…）」和「轨道二（…）」两个结论")
         if "综合判断" not in report_text:
             structure_issues.append("缺少「综合判断」")
         if "同花顺金融数据 API" not in report_text:

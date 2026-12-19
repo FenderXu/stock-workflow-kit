@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "label": "示例账户",
+  "updated": "2026-01-01",
+  "checklist": null,
+  "track1": {
+    "b_position_max_pct": 10,
+    "b_ban_until": null
+  },
+  "track2": {
+    "budget_pct": 0,
+    "mode": "review_only"
+  },
+  "a_positions": {
+    "510300.SH": "宽基底仓，按执行清单定投",
+    "510880.SH": "红利底仓，不择时"
+  },
+  "reminders": [
+    "任何调仓先改执行清单，再执行"
+  ],
+  "evidence_dirs": [],
+  "privacy_markers": []
+}

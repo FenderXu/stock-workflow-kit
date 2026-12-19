@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -47,50 +46,10 @@ STAGE_LABELS = {
     4: "Stage 4 下跌",
 }
 
-DATA_DIR = Path.home() / ".agents" / "stock-workflow-data"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import DATA_DIR, hf, thscode as normalize_thscode  # noqa: E402,F401
 IND_CACHE_FILE = DATA_DIR / "ths_industry_cache.json"
 IND_CACHE_TTL_DAYS = 14
-
-
-def normalize_thscode(code: str) -> str:
-    code = code.strip().upper()
-    if "." in code:
-        return code
-    if code.startswith("92"):
-        return f"{code}.BJ"
-    if code.startswith("900"):
-        raise ValueError("B 股不适用")
-    if code[0] in "695":
-        return f"{code}.SH"
-    if code[0] in "031":
-        return f"{code}.SZ"
-    if code[0] in "48":
-        return f"{code}.BJ"
-    raise ValueError(f"无法识别的代码：{code}")
-
-
-def hf(*args: str, timeout: int = 90) -> Any:
-    """调用 hithink-finance CLI，偶发 429 或 worker 断连自动重试。"""
-    import os
-    env = os.environ.copy()
-    last_err = ""
-    for attempt in range(3):
-        if attempt >= 1:
-            env["HITHINK_FINANCE_NO_WORKER"] = "1"
-        p = subprocess.run(
-            ["hithink-finance", *args, "--format", "json"],
-            capture_output=True, text=True, timeout=timeout, env=env,
-        )
-        txt = p.stdout.strip()
-        try:
-            d = json.loads(txt) if txt.startswith("{") else {"ok": False, "error": {"message": (p.stderr or txt)[:200]}}
-        except json.JSONDecodeError:
-            d = {"ok": False, "error": {"message": (p.stderr or txt)[:200]}}
-        if d.get("ok"):
-            return d["data"]
-        last_err = str(d.get("error", {}).get("message", "unknown"))
-        time.sleep(1.5 * (attempt + 1))
-    raise RuntimeError(f"hithink-finance {' '.join(args[:3])} 失败：{last_err}")
 
 
 def classify_weinstein_point(
@@ -464,7 +423,7 @@ def to_markdown(d: dict[str, Any]) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="A 股温斯坦四阶段扫描器")
-    ap.add_argument("--stock", help="查询单只 A 股及其所属行业阶段，如 600426")
+    ap.add_argument("--stock", help="查询单只 A 股及其所属行业阶段，如 600519")
     ap.add_argument("--as-of", help="指定历史日期 YYYY-MM-DD（用于历史回放）")
     ap.add_argument("--refresh-industries", action="store_true", help="强制刷新同花顺 90 行业缓存")
     ap.add_argument("--json", action="store_true", help="输出机器可读 JSON")
