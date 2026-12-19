@@ -96,6 +96,62 @@ def amount_vs_avg(tc: str, day: str) -> dict | None:
     return {"amount": today, "avg20": avg, "ratio": today / avg if avg else None}
 
 
+def ret5_percentile(tc: str, day: str) -> dict | None:
+    """用本地 DuckDB 计算该股在 day 当日（均额 ≥ 1 亿全池中）近 5 日涨幅及分位。"""
+    sql = (
+        f"WITH w AS ("
+        f"  SELECT r.thscode, r.date, r.amount, q.close AS qc, "
+        f"         LAG(q.close, 5) OVER (PARTITION BY r.thscode ORDER BY r.date) AS qc5, "
+        f"         AVG(r.amount) OVER (PARTITION BY r.thscode ORDER BY r.date ROWS BETWEEN 19 PRECEDING AND CURRENT ROW) AS amt20 "
+        f"  FROM v_daily r JOIN v_daily_qfq q USING (thscode, date) "
+        f"  WHERE r.date BETWEEN DATE '{day}' - INTERVAL 45 DAY AND DATE '{day}'"
+        f"), d AS ("
+        f"  SELECT thscode, (qc / qc5 - 1) AS ret5, amt20, amount "
+        f"  FROM w WHERE date = DATE '{day}' AND qc5 > 0 AND qc > 0 AND amt20 >= 1e8"
+        f"), r AS ("
+        f"  SELECT thscode, ret5, amt20, amount, "
+        f"         PERCENT_RANK() OVER (ORDER BY ret5 ASC) * 100 AS ret5_pct, COUNT(*) OVER () AS pool_n "
+        f"  FROM d"
+        f") SELECT ret5, ret5_pct, amt20, amount, pool_n FROM r WHERE thscode = '{tc}'"
+    )
+    try:
+        rows = hf("db", "query", "--sql", sql)
+    except HFError:
+        return None
+    if not rows:
+        return None
+    row = rows[0]
+    return {
+        "ret5_pct_val": float(row["ret5"]) * 100.0,
+        "ret5_rank_pct": float(row["ret5_pct"]),
+        "pool_n": int(row["pool_n"]),
+    }
+
+
+def overheat_check(tc: str, day: str, up: dict | None, amt: dict | None) -> dict:
+    """短线过热与防接盘红灯（全部基于 2017–2026 含退市股预登记回测证据）。"""
+    alerts: list[str] = []
+    r5 = ret5_percentile(tc, day)
+    if up:
+        cnt = up.get("continue_day_cnt") or 1
+        if cnt >= 2:
+            alerts.append(
+                f"🔴 高位连板过热（当前 {cnt} 板）：2017–2026 含退市股回测显示 2/3 板次日开盘接力 T+2 卖出封存期扣成本平均 -1.58% / -1.70%（已否定，避免次日盲目接力）"
+            )
+        else:
+            alerts.append(
+                "🟠 首板次日高开风险提示：2017–2026 含退市股回测显示首板次日开盘买 T+2 卖封存期平均 -1.00%；若次日高开 >5% 追进，封存期扣 0.3% 超额 -1.19%（t=-3.24）"
+            )
+    if amt and amt.get("avg20") and amt["avg20"] >= 1e8 and amt.get("ratio") and amt["ratio"] >= 2.5:
+        if r5 and r5["ret5_rank_pct"] >= 90.0:
+            alerts.append(
+                f"🔴 短期暴涨+爆量过热（近 5 日涨幅 {r5['ret5_pct_val']:+.1f}%，位于均额≥1亿全池第 {r5['ret5_rank_pct']:.0f} 分位 ≥90%，"
+                f"当日成交额为 20 日均额 {amt['ratio']:.1f} 倍 ≥2.5 倍）：2017–2026 含退市股回测显示未来 5 日扣成本前即平均 -0.74% / -0.50%，"
+                f"扣 0.3% 跑输同池 -1.00% / -1.20%（t=-4.74 / -4.57）"
+            )
+    return {"alerts": alerts, "ret5": r5}
+
+
 def monitor(tc: str, day: str) -> list[str]:
     out = []
     f = ARCHIVE / "abnormal_monitor_history.json"
@@ -127,9 +183,11 @@ def run(code: str, day: str | None) -> dict:
             name = hf("valuation", "snapshot", "--thscodes", tc)["item"][0].get("name")
         except (HFError, IndexError, KeyError):
             name = None
+    amt = amount_vs_avg(tc, day)
     return {"code": tc, "name": name, "date": day, "today": {k: v for k, v in cur.items() if k != "date"},
             "history": [{"date": h["date"], "status": h["status"], "hot_rank": h["hot_rank"], "on_lhb": bool(h["lhb"])} for h in hist],
-            "themes": theme_peers(day, tc, cur["up"]), "amount": amount_vs_avg(tc, day), "monitor": monitor(tc, day)}
+            "themes": theme_peers(day, tc, cur["up"]), "amount": amt, "overheat": overheat_check(tc, day, cur["up"], amt),
+            "monitor": monitor(tc, day)}
 
 
 def _open(u: dict) -> str:
@@ -162,6 +220,14 @@ def to_md(d: dict) -> str:
     a = d["amount"]
     if a:
         lines.append(f"\n**成交额**：{a['amount'] / 1e8:.2f} 亿，是近 20 日均值的 {a['ratio']:.1f} 倍。")
+    oh = d.get("overheat") or {}
+    if oh.get("alerts"):
+        lines += ["", "**过热与防接盘红灯（基于 2017–2026 含退市股回测）**"]
+        for al in oh["alerts"]:
+            lines.append(f"- {al}")
+    elif oh.get("ret5"):
+        r5 = oh["ret5"]
+        lines.append(f"**过热核查**：未触发过热红灯（近 5 日涨幅 {r5['ret5_pct_val']:+.1f}%，位于当日均额≥1亿全池第 {r5['ret5_rank_pct']:.0f} 分位）。")
     lines += ["", "**近 5 个交易日**", "| 日期 | 状态 | 热榜排名 | 龙虎榜 |", "| :-- | :-- | --: | :-: |"]
     for h in d["history"]:
         lines.append(f"| {h['date']} | {h['status']} | {h['hot_rank'] or '—'} | {'上榜' if h['on_lhb'] else '—'} |")

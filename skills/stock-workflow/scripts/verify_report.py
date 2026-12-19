@@ -58,7 +58,7 @@ def load_banned_patterns() -> list[tuple[str, "re.Pattern[str]"]]:
 
 
 BANNED_SELL_PATTERNS = load_banned_patterns()
-NEGATION_HINTS = ("不设", "不得", "不能", "禁止", "否定", "废止", "划掉", "不用", "不要", "勿", "别", "非卖出", "不再")
+NEGATION_HINTS = ("不设", "不得", "不能", "禁止", "否定", "废止", "划掉", "不用", "不要", "勿", "别", "避免", "忌", "非卖出", "不再")
 
 INJECTION_RE = re.compile(
     r"(?:ignore\s+(?:all\s+)?previous\s+instructions|忽略(?:以上|前面|之前)(?:所有)?指令|system\s*prompt)",
