@@ -25,6 +25,9 @@ import os
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import thscode  # noqa: E402
+
 DEFAULT_PATH = Path.home() / ".config" / "stock-workflow" / "profile.json"
 SCHEMA_VERSION = 1
 ETF_PREFIXES = ("5", "15", "16", "18")
@@ -85,14 +88,7 @@ def _checklist(d: dict) -> Path | None:
 
 
 def _norm(code: str) -> str:
-    code = code.strip().upper()
-    if "." in code:
-        return code
-    if code[0] in "695":
-        return f"{code}.SH"
-    if code[0] in "031":
-        return f"{code}.SZ"
-    return f"{code}.BJ"
+    return thscode(code)
 
 
 def remind(d: dict, code: str | None, track: str) -> list[str]:
@@ -112,8 +108,8 @@ def remind(d: dict, code: str | None, track: str) -> list[str]:
             lines.append(f"- {tc} 不在你的 A 仓清单里：不新增买入；要调整 A 仓结构，先改执行清单再说。")
         else:
             ban = t1.get("b_ban_until")
-            if t1["b_position_max_pct"] == 0 or (ban and today < ban):
-                until = f"（禁买到 {ban}）" if ban and today < ban else ""
+            if t1["b_position_max_pct"] == 0 or (ban and today <= ban):          # 禁买日当天仍算禁买
+                until = f"（禁买到 {ban}）" if ban and today <= ban else ""
                 lines.append(f"- **B 仓当前为 0{until}**：这只个股对你只能是\"观察\"或\"回避\"，不给买入或加仓建议。")
             else:
                 lines.append(f"- B 仓上限 {t1['b_position_max_pct']}%：只能按 discipline.md 的规则、在上限内操作。")

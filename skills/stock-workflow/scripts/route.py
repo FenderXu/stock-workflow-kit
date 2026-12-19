@@ -37,13 +37,14 @@ PE_LOW, PE_HIGH = 0.0, 100.0
 CN = dt.timezone(dt.timedelta(hours=8))
 
 
-def intent(question: str) -> tuple[str, list[str], list[str]]:
+def intent(question: str, has_code: bool = False) -> tuple[str, list[str], list[str]]:
     q = question.upper()
     t2 = [w for w in T2_WORDS if w.upper() in q]
     t1 = [w for w in T1_WORDS if w.upper() in q]
     if t1 and t2:
         return "both", t1, t2
-    if any(w in q for w in MARKET_WORDS) and not re.search(r"(?<!\d)\d{6}(?!\d)", q):
+    # 只有既没给 --code、问题里也没有 6 位代码时，才按大盘/板块问题处理
+    if not has_code and any(w in q for w in MARKET_WORDS) and not re.search(r"(?<!\d)\d{6}(?!\d)", q):
         return ("market_track2" if t2 else "market"), t1, t2
     if t2:
         return "track2", t1, t2
@@ -123,7 +124,7 @@ def main() -> int:
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
 
-    kind, t1w, t2w = intent(a.question)
+    kind, t1w, t2w = intent(a.question, has_code=bool(a.code))
     code = a.code
     if not code:
         m = re.search(r"(?<!\d)(\d{6})(?!\d)", a.question)

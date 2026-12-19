@@ -35,7 +35,6 @@ description: >-
 
 > 已淘汰清理项（勿再调用）：`akshare-stock`、`alphaear-stock`、`tushare-pro`、`stock-monitor` 及未部署的 `stock-data-collector.py`。
 
-> 已淘汰清理项（勿再调用）：`akshare-stock`、`alphaear-stock`、`tushare-pro`、`stock-monitor` 及未部署的 `stock-data-collector.py`。
 
 ---
 
