@@ -23,9 +23,10 @@ description: >-
 | **港美股 + 研报/选股/主力资金** | `mx-data` / `mx-search` / `mx-select-stock` / `mx-selfselect` | `~/.agents/skills/mx-data/REFERENCE.md` 等 | 东方财富妙想官方接口：港美股行情/估值/财报、个股主力资金净流入（超大单/大单）、权威公告/研报深搜（含 PDF）、自然语言条件选股、东财自选同步。**配额提醒**：每日各约 50 次，A 股常规行情优先用同花顺/`a-stock-data` 省配额 |
 | **大盘热点** | `alphaear-news` | `~/.agents/skills/alphaear-news/REFERENCE.md` | 仅用 `unified-trends --sources wallstreetcn cls` 判断今日大盘热点与板块热度；禁用 `fetch-hot-news` |
 | **双轨路由（每个股票问题先跑）** | `scripts/route.py` | 第二节 | `python3 ~/.agents/skills/stock-workflow/scripts/route.py --question "<原话>" [--code <代码>]`：判断走轨道一、轨道二还是双轨；意图不明确时只在命中情绪特征才展开轨道二（读本地归档，最多 3 次接口调用） |
-| **买前体检（必跑）** | `scripts/precheck.py` | `references/discipline.md`（A+B / 269 / 三条硬指标成文版） | A 股个股：利润来源拆解（主业 vs 非主业）、三条硬指标、269 不买信号，并附温斯坦阶段锚点。`python3 ~/.agents/skills/stock-workflow/scripts/precheck.py <6位代码>`，退出码 0=硬指标通过且今日无不买信号 / 1=硬指标未通过 / 2=取数失败或不适用（ETF、次新、三表报告期对不上）/ 3=硬指标通过但今日命中 269 不买信号；只管 B 仓买入，A 仓底仓与 ETF 未通过不是卖出依据 |
+| **买前体检（必跑）** | `scripts/precheck.py` | `references/discipline.md`（A+B / 269 / 三条硬指标成文版） | A 股个股：利润来源拆解（主业 vs 非主业）、三条硬指标、269 不买信号，并自动联动 `risk_scan.py`（近 1 年立案/处罚/司法冻结红灯拦截、股权质押与未来 90 天限售解禁核查）及温斯坦阶段锚点。`python3 ~/.agents/skills/stock-workflow/scripts/precheck.py <6位代码>`，退出码 0=硬指标通过且今日无不买信号 / 1=硬指标未通过 / 2=取数失败或不适用（ETF、次新、三表报告期对不上）/ 3=硬指标通过但今日命中 269 不买信号；只管 B 仓买入，A 仓底仓与 ETF 未通过不是卖出依据 |
+| **公告与质押解禁扫雷** | `scripts/risk_scan.py` | 纯标准库 + 同花顺公告 API（自动降级巨潮资讯官方信披） | 单独或随 `precheck.py` / `track_position.py` 自动扫描近 1 年立案调查/行政处罚/司法冻结/退市风险红灯、警示函/减持黄灯、中国结算每周总质押率与未来 90 天限售解禁日历；退出码 0=无红灯 / 1=命中红灯 / 2=取数失败 |
 | **温斯坦四阶段扫描** | `scripts/market_stage.py` | 纯标准库 + 同花顺 CLI / 本地 DuckDB | ~5 秒扫完四大宽基指数 + 全 A 股宽度 + 同花顺 90 个二级行业（筑底 S1 / 上升 S2 / 滞涨 S3 / 下跌 S4），支持 `--stock <代码>` 与 `--as-of YYYY-MM-DD` 历史回放；仅作周期位置锚点，不单独当买卖信号 |
-| **持仓跨期体检跟踪** | `scripts/track_position.py` | 纯标准库 + 同花顺 CLI | 按固定 9 维度记录持仓快照，自动输出较上期 `↑/↓/→` 变化与绿/黄/红/灰四档状态，核查基本面卖出红线；支持 `check` / `replay --dates ...` / `history` / `list` |
+| **持仓跨期体检跟踪** | `scripts/track_position.py` | 纯标准库 + 同花顺 CLI | 按固定 10 维度（含公告与合规红线自动扫雷）记录持仓快照，自动输出较上期 `↑/↓/→` 变化与绿/黄/红/灰四档状态，核查基本面卖出红线；支持 `check` / `replay --dates ...` / `history` / `list` |
 | **报告防编数校验** | `scripts/verify_report.py` | 纯标准库 | 对照本轮 `precheck.py --json` 等工具输出核验报告中的事实数字溯源、拦截已否定的旧止损建议与提示注入，防止张冠李戴或凭记忆编数 |
 | **轨道二：市场情绪温度** | `scripts/sentiment.py` | `references/track2.md` 第三节 | 官方口径（归档的涨停统计、涨跌停池）+ 10 年推算口径（不复权日线）：涨停/跌停/炸板、最高板、晋级率、赚钱效应及 10 年分位；仅观察 |
 | **轨道二：单票博弈位置** | `scripts/stock_role.py` | `references/track2.md` 第三节 | 近 5 日涨停/炸板/跌停状态、封单与开板、同题材梯队、龙虎榜、热榜、成交额对比、监控名单；只读本地；仅观察 |

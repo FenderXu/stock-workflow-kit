@@ -122,6 +122,14 @@ def run(code: str) -> dict:
     pe = val.get("pe_ttm")
     is_st = "ST" in name.upper()
 
+    # ---------- 公告、质押与限售解禁自动扫雷（近 1 年）----------
+    risk_info = None
+    try:
+        import risk_scan as _rs
+        risk_info = _rs.scan(tc)
+    except Exception:
+        risk_info = None
+
     checks = [
         ("① 基本面", "主业营业利润 > 0 且同比不下降（缺上年同期判未通过）",
          core_now > 0 and core_prev is not None and core_now >= core_prev,
@@ -133,14 +141,40 @@ def run(code: str) -> dict:
          "—" if ocf_ratio is None else f"{ocf_ratio:.0%}"),
         ("① 基本面", f"资产负债率 ≤ {DEBT_MAX:.0f}%", debt is not None and debt <= DEBT_MAX, pct(debt)),
         ("① 基本面", "非 ST", not is_st, name),
+    ]
+    if risk_info and risk_info["notices"]["ok"]:
+        n_info = risk_info["notices"]
+        reds = n_info["red_flags"]
+        if reds:
+            val_txt = f"🔴 命中 {len(reds)} 条：{reds[0]['date']} [{reds[0]['category']}]"
+        else:
+            cov = f"至 {n_info['oldest_date']}" if n_info["oldest_date"] else ""
+            val_txt = f"未发现（扫 {n_info['scanned_count']} 条{cov}）"
+        checks.append(("① 基本面", "近 1 年公告无立案/处罚/司法冻结/退市风险", not reds, val_txt))
+
+    checks += [
         ("② 估值", f"0 < PE(TTM) ≤ {PE_MAX:.0f}", pe is not None and 0 < pe <= PE_MAX, "—" if pe is None else f"{pe:.1f}"),
         ("② 估值", f"近 3 年收盘价分位 ≤ {PCTL_MAX:.0f}%", pctl <= PCTL_MAX, pct(pctl, 0)),
         ("③ 趋势", "收盘价在 MA60 上方", last > ma60, f"收盘 {last:.2f} / MA60 {ma60:.2f}"),
         ("③ 趋势", "近 20 日日均成交额 ≥ 1 亿", amt20 >= AMOUNT_MIN, yi(amt20)),
     ]
-    manual = ["控股股东质押 ≤ 50%、无立案/冻结（脚本未取，查公告或 a-stock-data）",
-              "主要靠题材脉冲（重组预期/转债下修/概念首板）的一票否决（人工判断）",
-              "下一个交易日是否有限售股解禁或财报披露（命中则当天不买）"]
+
+    manual = []
+    if not (risk_info and risk_info["notices"]["ok"]):
+        manual.append("无立案/冻结/行政处罚（本轮公告未获取，需人工查公告）")
+    if risk_info:
+        pl = risk_info["pledge"]
+        if pl.get("needs_manual_check"):
+            manual.append(f"控股股东质押 ≤ 50%（{pl['summary']}，须人工核对控股股东单人占比）")
+        elif pl.get("ok") and (pl.get("current_ratio_pct") or 0) > 0:
+            manual.append(f"控股股东单人质押 ≤ 50%（{pl['summary']}，总质押低但极分散股权可复核）")
+    else:
+        manual.append("控股股东质押 ≤ 50%（本轮未获取，查公告或 a-stock-data）")
+    manual.append("主要靠题材脉冲（重组预期/转债下修/概念首板）的一票否决（人工判断）")
+    if not (risk_info and risk_info["unlock"]["ok"]):
+        manual.append("下一个交易日是否有限售股解禁或财报披露（命中则当天不买）")
+    else:
+        manual.append("下一个交易日是否有财报披露（命中则当天不买；限售解禁已自动核查）")
     if debt is not None and debt > 80:
         manual.append("资产负债率超 80%：若为银行/保险/券商等金融股，本体检口径不适用，金融股不进 B 仓")
 
@@ -152,6 +186,8 @@ def run(code: str) -> dict:
         ("涨停", chg >= limit_pct, pct(chg)),
         ("收盘在 MA60 下方（不接飞刀）", last <= ma60, f"{last:.2f} vs {ma60:.2f}"),
     ]
+    if risk_info and risk_info["unlock"]["ok"]:
+        signals.append(("近期（含次日）限售股解禁", risk_info["imminent_unlock"], risk_info["unlock"]["summary"]))
 
     # ---------- 可选附加：温斯坦阶段定位（仅作客观锚点，不改动三条硬指标与退出码）----------
     stage_info = None
@@ -167,6 +203,7 @@ def run(code: str) -> dict:
         "code": tc, "name": name, "bar_date": bar_date,
         "report": f"{cur['fiscal_year']}{cur['fiscal_period']}（年内累计）",
         "stage": stage_info,
+        "risk_scan": risk_info,
         "profit": {"revenue": cur["operating_income"], "revenue_yoy": rev_yoy, "core_op": core_now,
                    "core_op_prev": core_prev, "core_yoy": core_yoy, "op_profit": op_now,
                    "noncore": noncore_now, "noncore_share": noncore_share,
@@ -206,6 +243,22 @@ def to_md(d: dict) -> str:
     out += [f"- 需人工核对：{m}" for m in d["manual"]]
     out += ["", "### 三、269 不买信号（任一命中，当天不买）", "| 信号 | 实际 | 命中 |", "| --- | --- | --- |"]
     out += [f"| {s['rule']} | {s['value']} | {'⛔' if s['hit'] else '—'} |" for s in d["no_buy_signals"]]
+    rk = d.get("risk_scan")
+    if rk:
+        n = rk["notices"]
+        src_map = {"hithink-finance": "同花顺公告 API", "cninfo": "巨潮资讯官方信披"}
+        out += ["", "### 四、公告、质押与解禁扫描（近 1 年）"]
+        if n["ok"]:
+            cov = f"覆盖至 {n['oldest_date']}" if n["oldest_date"] else "近 1 年无公告"
+            out.append(f"- 公告（{src_map.get(n['source'], n['source'])}）：扫描 {n['scanned_count']} 条（{cov}），红灯 {len(n['red_flags'])} 条 / 黄灯 {len(n['yellow_flags'])} 条")
+            for r in n["red_flags"][:4]:
+                out.append(f"  - 🔴 `{r['date']}` [{r['category']}] {r['title']}")
+            for y in n["yellow_flags"][:4]:
+                out.append(f"  - 🟡 `{y['date']}` [{y['category']}] {y['title']}")
+        else:
+            out.append(f"- 公告：⚠️ 本轮未获取（{n.get('error', '')}），请人工核查立案/冻结公告")
+        out.append(f"- 股权质押：{rk['pledge']['summary']}")
+        out.append(f"- 限售解禁：{rk['unlock']['summary']}")
     if not d["hard_pass"]:
         verdict = "**结论：三条硬指标未通过**，不进入 B 仓候选。"
     elif not d["can_buy_today"]:

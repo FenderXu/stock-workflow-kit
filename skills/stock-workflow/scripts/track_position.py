@@ -62,9 +62,11 @@ def fetch_financial_bundle(tc: str) -> dict[str, Any]:
     return {"inc": inc, "cfs": cfs, "bss": bss}
 
 
-def build_snapshot(tc: str, as_of: str | None = None, fin_bundle: dict | None = None, kline_cache: list[dict] | None = None) -> dict[str, Any]:
+def build_snapshot(tc: str, as_of: str | None = None, fin_bundle: dict | None = None, kline_cache: list[dict] | None = None, include_risk: bool | None = None) -> dict[str, Any]:
     """构建截至 as_of（或最新交易日）的客观持仓体检快照，严格零前视。"""
     is_live = as_of is None
+    if include_risk is None:
+        include_risk = is_live
     eff_date = as_of or dt.date.today().isoformat()
     fin = fin_bundle or fetch_financial_bundle(tc)
 
@@ -233,6 +235,37 @@ def build_snapshot(tc: str, as_of: str | None = None, fin_bundle: dict | None = 
     else:
         st_liq = "r"
 
+    # 5. 公告与合规红线自动扫雷（仅实时 check 默认开启，历史 replay 保持离线零前视）
+    risk_info = None
+    st_comp = "n"
+    comp_summary = "未扫描（历史回放模式）"
+    if include_risk:
+        try:
+            import risk_scan as _rs
+            risk_info = _rs.scan(tc, as_of=eff_date if not is_live else None)
+            n_info = risk_info["notices"]
+            if n_info["ok"]:
+                reds = n_info["red_flags"]
+                yellows = n_info["yellow_flags"]
+                if reds:
+                    st_comp = "r"
+                    comp_summary = f"命中 {len(reds)} 条红灯：{reds[0]['date']} [{reds[0]['category']}]"
+                    for rf in reds[:3]:
+                        red_alerts.append(f"近 1 年公告命中红灯：{rf['date']} [{rf['category']}] {rf['title']}（触发 discipline.md 立案/冻结退出红线）")
+                elif yellows:
+                    st_comp = "y"
+                    comp_summary = f"无红灯，有 {len(yellows)} 条黄灯（如 {yellows[0]['date']} [{yellows[0]['category']}]）"
+                else:
+                    st_comp = "g"
+                    cov = f"至 {n_info['oldest_date']}" if n_info["oldest_date"] else ""
+                    comp_summary = f"未发现立案/冻结（扫 {n_info['scanned_count']} 条{cov}）"
+            else:
+                st_comp = "n"
+                comp_summary = "本轮未获取（需人工查公告）"
+        except Exception:
+            st_comp = "n"
+            comp_summary = "本轮未获取（需人工查公告）"
+
     return {
         "thscode": tc,
         "name": name,
@@ -256,6 +289,7 @@ def build_snapshot(tc: str, as_of: str | None = None, fin_bundle: dict | None = 
             "stock_stage": stk_st["sub_stage"] if stk_st else None,
             "industry_name": ind_info["name"] if ind_info else None,
             "industry_stage": ind_info["stage"]["sub_stage"] if (ind_info and ind_info.get("stage")) else None,
+            "compliance_summary": comp_summary,
         },
         "statuses": {
             "core_op": st_core,
@@ -267,7 +301,9 @@ def build_snapshot(tc: str, as_of: str | None = None, fin_bundle: dict | None = 
             "valuation": st_val,
             "stage": st_stage,
             "liquidity": st_liq,
+            "compliance": st_comp,
         },
+        "risk_scan": risk_info,
         "red_alerts": red_alerts,
     }
 
@@ -308,6 +344,7 @@ def compare_two(cur: dict, prev: dict | None) -> list[dict]:
          f"{pm.get('stock_stage')} → {cm['stock_stage']}" if pm.get("stock_stage") and pm.get("stock_stage") != cm["stock_stage"] else ("→ 持平" if pm.get("stock_stage") else "—"), st["stage"]),
         ("近20日均成交额", f"{cm['amt20_yi']:.2f} 亿" if cm["amt20_yi"] is not None else "本期无增量",
          fmt_delta(cm["amt20_yi"], pm.get("amt20_yi"), "亿"), st["liquidity"]),
+        ("公告与合规红线", cm.get("compliance_summary") or "本期无增量", "—", st.get("compliance", "n")),
     ]
     return [{"dim": d, "value": v, "delta": dl, "status": s} for d, v, dl, s in rows]
 
@@ -349,7 +386,11 @@ def render_check_md(cur: dict, prev: dict | None, diffs: list[dict]) -> str:
         for a in cur["red_alerts"]:
             out.append(f"- {a}")
     else:
-        out.append("- 未触发基本面卖出红线（主业营业利润为正、经营现金流为正、单季未亏损；立案/冻结需配合公告核查）。")
+        rk = cur.get("risk_scan") or {}
+        if (rk.get("notices") or {}).get("ok"):
+            out.append("- 未触发基本面卖出红线（主业营业利润为正、经营现金流为正、单季未亏损；近 1 年公告未发现立案/司法冻结）。")
+        else:
+            out.append("- 未触发基本面卖出红线（主业营业利润为正、经营现金流为正、单季未亏损；立案/冻结需配合公告核查）。")
     return "\n".join(out)
 
 

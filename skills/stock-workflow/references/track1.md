@@ -24,8 +24,8 @@
    ```bash
    python3 ~/.agents/skills/stock-workflow/scripts/precheck.py <6位代码>
    ```
-   - 输出原样作为第 7 项「财务概览 / 估值线索」与第 11 项「操作建议」的依据；「利润从哪来」里的 🔴/🟠 提示必须写进正文，不能只报净利增速。
-   - 脚本标「需人工核对」的两项（质押/立案冻结、题材脉冲）要补查或明写未查。
+   - 输出原样作为第 7 项「财务概览 / 估值线索」与第 11 项「操作建议」的依据；「利润从哪来」里的 🔴/🟠 提示与第四节「公告、质押与解禁扫描」的 🔴/🟡 提示必须写进正文，不能只报净利增速。
+   - 立案/处罚/司法冻结/临近限售解禁已由 `scripts/risk_scan.py` 自动扫描；若脚本标「需人工核对」（如总质押偏高/北交所缺表需核控股股东单人占比、题材脉冲、次日财报披露）须补查或明写未查。
 2. **大盘热点（`alphaear-news`）**：
    ```bash
    cd ~/.agents/skills/alphaear-news && .venv/bin/python3 run_news.py unified-trends --sources wallstreetcn cls 2>&1 | head -40
