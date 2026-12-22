@@ -105,6 +105,14 @@ def _clean_title(title: str) -> str:
     return re.sub(r"</?em>", "", title or "").strip()
 
 
+# 行政处罚分级：证券监管（证监会/证监局/交易所）的处罚仍是红灯；标题明确是分/子公司、或明确是非证券监管部门
+# （环保、市场监管、药监、税务、消防等）的处罚降为黄灯，交人工看具体内容。拿不准的一律保持红灯。
+SECURITIES_REGULATORS = ("证监会", "证券监督管理委员会", "证监局", "证券交易所", "上交所", "深交所", "北交所")
+NON_SECURITIES_PENALTY_HINTS = ("分公司", "子公司", "生态环境", "环保", "市场监督", "市场监管", "药品监督", "药监",
+                                "医疗保障", "医保局", "税务", "应急管理", "消防", "海关", "自然资源", "住房和城乡建设",
+                                "卫生健康", "安全生产", "外汇管理")
+
+
 def classify_notice(title: str) -> tuple[str | None, str | None]:
     t = _clean_title(title)
     if not t:
@@ -113,6 +121,9 @@ def classify_notice(title: str) -> tuple[str | None, str | None]:
         if kw in t:
             if "冻结" in kw and any(ex in t for ex in FREEZE_EXEMPT):
                 continue
+            if cat == "行政处罚" and not any(r in t for r in SECURITIES_REGULATORS) \
+                    and any(h in t for h in NON_SECURITIES_PENALTY_HINTS):
+                return "yellow", "行政处罚（非证券监管/分子公司）"
             return "red", cat
     if any(ex in t for ex in YELLOW_EXEMPT):
         return None, None
