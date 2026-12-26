@@ -9,7 +9,7 @@
 
 用法：
     python3 track_position.py check 600519                                      # 拉取当前快照并对比上期
-    python3 track_position.py replay 301501 --dates 2025-11-03,2026-05-06,2026-09-01,2026-12-18  # 历史零前视回放
+    python3 track_position.py replay 600519 --dates 2025-11-03,2026-05-06,2026-09-01,2026-12-18  # 历史零前视回放
     python3 track_position.py history 600519                                    # 查看已保存历史跟踪记录
     python3 track_position.py list                                              # 列出所有跟踪标的
 

@@ -116,6 +116,42 @@ def run(code: str) -> dict:
     if intraday:
         bar_date += "（盘中价，规则按收盘价，收盘后请重跑确认）"
 
+    # ---------- 近 60 日密集成交区（最大换手重叠箱体，仅客观锚点，不参与硬指标与买卖判定）----------
+    dense_zone = None
+    try:
+        win = kl[-60:]
+        lo = min(float(r["low_price"]) for r in win)
+        hi = max(float(r["high_price"]) for r in win)
+        if hi > lo + 1e-9:
+            n_bins = 10
+            step = (hi - lo) / n_bins
+            cnt = [0] * n_bins
+            amt_w = [0.0] * n_bins
+            for r in win:
+                i0 = max(0, min(n_bins - 1, int((float(r["low_price"]) - lo) / step)))
+                i1 = max(0, min(n_bins - 1, int((float(r["high_price"]) - lo) / step)))
+                span = i1 - i0 + 1
+                am = float(r.get("turnover") or 0.0) / span
+                for idx in range(i0, i1 + 1):
+                    cnt[idx] += 1
+                    amt_w[idx] += am
+            valid = [i for i, c in enumerate(cnt) if c >= 4]
+            core = max(valid, key=lambda i: amt_w[i]) if valid else max(range(n_bins), key=lambda i: cnt[i])
+            thresh = max(4, (cnt[core] + 1) // 2)
+            left, right = core, core
+            while left > 0 and cnt[left - 1] >= thresh:
+                left -= 1
+            while right < n_bins - 1 and cnt[right + 1] >= thresh:
+                right += 1
+            dense_zone = {
+                "window_days": len(win),
+                "low": round(lo + left * step, 2),
+                "high": round(lo + (right + 1) * step, 2),
+                "core_overlap_bars": cnt[core],
+            }
+    except Exception:
+        dense_zone = None
+
     # ---------- 三条硬指标 ----------
     ocf_ratio = cf["act_cash_flow_net"] / np_now if np_now > 0 else None
     debt = bs["total_debt"] / bs["assets_total"] * 100 if bs.get("assets_total") else None
@@ -170,7 +206,7 @@ def run(code: str) -> dict:
             manual.append(f"控股股东单人质押 ≤ 50%（{pl['summary']}，总质押低但极分散股权可复核）")
     else:
         manual.append("控股股东质押 ≤ 50%（本轮未获取，查公告或 a-stock-data）")
-    manual.append("主要靠题材脉冲（重组预期/转债下修/概念首板）的一票否决（人工判断）")
+    manual.append("主要靠题材脉冲（重组预期/转债下修/概念首板，或小盘冷门题材短视频/社群突然刷屏但无基本面兑现的影子投流）的一票否决（人工判断）")
     if not (risk_info and risk_info["unlock"]["ok"]):
         manual.append("下一个交易日是否有限售股解禁或财报披露（命中则当天不买）")
     else:
@@ -203,6 +239,7 @@ def run(code: str) -> dict:
         "code": tc, "name": name, "bar_date": bar_date,
         "report": f"{cur['fiscal_year']}{cur['fiscal_period']}（年内累计）",
         "stage": stage_info,
+        "dense_zone_60d": dense_zone,
         "risk_scan": risk_info,
         "profit": {"revenue": cur["operating_income"], "revenue_yoy": rev_yoy, "core_op": core_now,
                    "core_op_prev": core_prev, "core_yoy": core_yoy, "op_profit": op_now,
@@ -229,7 +266,11 @@ def to_md(d: dict) -> str:
         st_line = [f"温斯坦阶段：**{ss['stage_label']}（{ss['sub_stage']}）**，60日相对沪深300 {ss['rs60_pct']:+.1f}%{ind_part}（仅作阶段参考，不参与硬指标判定）。"]
     out = [f"## {d['name']}（{d['code']}）买前体检",
            f"> {d['scope']}。",
-           f"行情截至 {d['bar_date']}；财报 {d['report']}。数据由同花顺金融数据 API 提供。", *st_line, "",
+           f"行情截至 {d['bar_date']}；财报 {d['report']}。数据由同花顺金融数据 API 提供。", *st_line]
+    dz = d.get("dense_zone_60d")
+    if dz:
+        out.append(f"近 {dz['window_days']} 日密集成交区（客观换手箱体，仅作支撑/压力观察，破位清仓法已被回测否定）：**{dz['low']:.2f}–{dz['high']:.2f}**（主档重叠 {dz['core_overlap_bars']} 根 K 线）。")
+    out += ["",
            "### 一、利润从哪来",
            "| 项目 | 数值 |", "| --- | --- |",
            f"| 营业总收入 | {yi(p['revenue'])}（同比 {pct(p['revenue_yoy'], 0)}） |",
